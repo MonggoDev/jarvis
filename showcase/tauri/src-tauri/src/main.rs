@@ -701,6 +701,20 @@ fn tray_image() -> tauri::image::Image<'static> {
 // Wide enough for the sidebar beside a page as roomy as the old one-column panel.
 const PANEL_W: f64 = 560.0;
 const PANEL_H: f64 = 560.0;
+const PANEL_H_MAX: f64 = 780.0;
+
+/// A window's size (points) that fits a work area of aw × ah points, at most `want_w` × `want_h`, with a margin.
+fn fit_window(want_w: f64, want_h: f64, aw: f64, ah: f64) -> (f64, f64) {
+    (want_w.min((aw * 0.94).max(320.0)).round(), want_h.min((ah * 0.92).max(320.0)).round())
+}
+
+/// The panel's size (points) for a work area of aw × ah points: 560 wide (less on a narrow screen), and taller on a
+/// tall screen (60% of it, 560 to 780) so more of a page shows; never past the screen, 8 points from each edge.
+fn panel_size(aw: f64, ah: f64) -> (f64, f64) {
+    let w = PANEL_W.min(aw - 16.0).max(320.0);
+    let h = (ah * 0.6).clamp(PANEL_H, PANEL_H_MAX).min(ah - 16.0).max(320.0);
+    (w.round(), h.round())
+}
 
 /// Plays the panel's close animation, then hides it (unless it was opened again meanwhile). why: what closed it,
 /// for the log (blur, icon, esc, panel).
@@ -868,8 +882,8 @@ fn place_panel(app: &AppHandle, w: &WebviewWindow, rect: Option<tauri::Rect>) ->
     let (ax, ay, aw, ah) = (wa.position.x as f64, wa.position.y as f64, wa.size.width as f64, wa.size.height as f64);
     let gap = 6.0 * s;
     let margin = 8.0 * s;
-    let h = (PANEL_H * s).min(ah - 2.0 * margin);
-    let pw = PANEL_W * s;
+    let (pw, h) = panel_size(aw / s, ah / s);
+    let (pw, h) = (pw * s, h * s);
     set_panel_size(w, pw, h, s);
     let (cx, y, above) = match icon {
         Some((x, y, iw, ih)) if y + ih / 2.0 < ay + ah / 2.0 => (x + iw / 2.0, (y + ih).max(ay) + gap, false),
@@ -957,9 +971,20 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
         return;
     }
     let url = if chat { "onboarding/index.html?mode=chat" } else { "onboarding/index.html" };
+    // 780 × 540, or less on a screen too small for it (a laptop at a big scale): it always fits, centred.
+    let (ob_w, ob_h) = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let s = m.scale_factor();
+            let wa = m.work_area();
+            fit_window(780.0, 540.0, wa.size.width as f64 / s, wa.size.height as f64 / s)
+        })
+        .unwrap_or((780.0, 540.0));
     let mut b = WebviewWindowBuilder::new(app, ONBOARDING_LABEL, WebviewUrl::App(url.into()))
         .title(if chat { "Get to know you" } else { "Welcome to Jarvis" })
-        .inner_size(780.0, 540.0)
+        .inner_size(ob_w, ob_h)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -2045,6 +2070,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_fit_the_screen() {
+        // A 1080p screen: the panel's full width, and taller than its old 560.
+        assert_eq!(panel_size(1920.0, 1040.0), (560.0, 624.0));
+        // A tall 1440p screen: capped at 780.
+        assert_eq!(panel_size(2560.0, 1400.0), (560.0, 780.0));
+        // A small screen at a big scale (1366 × 768 at 150%): fits inside, 8 points from the edges.
+        assert_eq!(panel_size(910.0, 480.0), (560.0, 464.0));
+        assert_eq!(panel_size(500.0, 480.0), (484.0, 464.0));
+        // Onboarding: its usual size where it fits, smaller where it doesn't.
+        assert_eq!(fit_window(780.0, 540.0, 1920.0, 1040.0), (780.0, 540.0));
+        assert_eq!(fit_window(780.0, 540.0, 910.0, 480.0), (780.0, 442.0));
+    }
 
     #[test]
     fn a_second_launch_says_what_it_wants_with_one_flag() {
