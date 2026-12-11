@@ -29,3 +29,4 @@ node_modules/
 dist/
 target/
 showcase/tauri/sidecar/coverage/
+__pycache__/
