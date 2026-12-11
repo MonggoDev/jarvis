@@ -478,6 +478,21 @@ fn remove_portal_file(path: &Path) {
     }
 }
 
+// ---------- popups ----------
+
+/// Whether one of this app's dropdown lists or menus is open: WebKitGTK shows a <select>'s list as a popup window of
+/// its own (type hint "combo"), and menus as "popup menu" or "dropdown menu" popups. Tooltips don't count. Main
+/// thread only.
+pub(crate) fn own_popup_open() -> bool {
+    use gtk::gdk::WindowTypeHint;
+    use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
+    gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).any(|w| {
+        w.is_visible()
+            && w.window_type() == gtk::WindowType::Popup
+            && matches!(w.type_hint(), WindowTypeHint::Combo | WindowTypeHint::PopupMenu | WindowTypeHint::DropdownMenu | WindowTypeHint::Menu)
+    })
+}
+
 // ---------- clipboard ----------
 
 /// Copies text through GTK (no xclip or wl-copy needed; XWayland hands it on to Wayland apps). Main thread only.

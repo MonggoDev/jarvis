@@ -979,6 +979,8 @@
         state.gameMode != null ? toggle('Game mode', 'In a fullscreen game, I move to a panel at the edge of the screen.', state.gameMode, () => act('gamemode'), 'gamemode') : null,
         toggle('Allow file edits and commands', 'Change files and run commands', state.actions, () => act('actions'), 'actions'),
         state.actions ? toggle('Skip Allow prompts', 'Go ahead without asking first. Blocked steps stay blocked.', state.skipAllow, () => act('skipallow'), 'skipallow') : null,
+        state.actions && state.admin != null ? toggle('Allow admin commands', 'Run commands as root. Your password is asked once, then not again until 15 minutes without one. Disk-wiping and boot changes stay blocked.', state.admin, () => act('admin'), 'admin') : null,
+        state.claudeSkills != null ? toggle('Use Claude Code skills', 'Also use the skills in ~/.claude/skills (read only).', state.claudeSkills, () => act('claudeskills'), 'claudeskills') : null,
         state.learnSkills != null ? toggle('Learn skills', 'After a long task that worked, I keep the how-to for next time.', state.learnSkills, () => act('learnskills'), 'learnskills') : null,
         state.login ? toggle('Open at login', null, state.login.on, () => act('login'), 'login') : null,
         state.sync ? el('div', { className: 'setting' },
@@ -989,6 +991,7 @@
       group('Help', null, null,
         el('div', { className: 'links' },
           link('Setup guide', () => act('setup', true), { k: 'setup' }),
+          link('Edit soul', () => act('soul'), { k: 'soul' }),
           link('Show logs', () => act('logs'), { k: 'logs' }),
           link('Save diagnostics', () => act('diagnostics'), { k: 'diagnostics', aria: 'Save a diagnostics file to send when something goes wrong' }),
           // Only once there is one: the latest error anyone saw, in full, for pasting into a report.

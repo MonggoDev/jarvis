@@ -55,6 +55,8 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
     cmd.arg(&script)
         .env("JARVIS_VERSION", app.package_info().version.to_string())
         .env("JARVIS_HANDS", helper_binary("jarvis-hands").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+        // The voice helper, for transcribing what the computer plays (hearpc.mjs) besides the mic it runs for the app.
+        .env("JARVIS_VOICE", helper_binary("jarvis-voice").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr);

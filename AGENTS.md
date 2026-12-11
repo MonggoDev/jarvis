@@ -10,7 +10,10 @@ commands and JSON, over Win32, UI Automation and Windows OCR). Only hands-win's 
 From a Mac, `cargo xwin check --target x86_64-pc-windows-msvc` type-checks the Windows code with the real SDK.
 
 Linux (beta) uses the same voice helper (`voice-win` builds for Linux too: ALSA mic, talk keys over X11, and a
-`toggle` command for `jarvis --talk` on Wayland) and no hands helper. Its shell code is `src-tauri/src/linux.rs`:
+`toggle` command for `jarvis --talk` on Wayland) and its own hands helper, `src-tauri/hands-linux/jarvis_hands.py`
+(Python 3 on the system's python3, bundled as-is: windows from KWin's scripting or X11, controls and presses through
+AT-SPI, real clicks and keys through XTest or, on Wayland, `/dev/uinput`; `--self-test` runs its logic checks
+anywhere). Its shell code is `src-tauri/src/linux.rs`:
 every window is an X11 window (`GDK_BACKEND=x11` on Wayland, through XWayland), the overlay lets clicks through by
 region (the page reports its click areas, `host.js` → `set_hit_rects`) instead of following the cursor, and
 screenshots, copying, Open at Login and AppImage-only updates live there. Debug aids: `JARVIS_TRACE=1` prints the
@@ -52,7 +55,7 @@ curl installers`. Types: ✨ feat · 🐛 fix · 🔧 chore · ♻️ refactor �
 
 - Every tool that touches files, commands, URLs or other apps goes through `showcase/tauri/sidecar/safety.mjs`
   (tested in `test/safety.test.mjs`); the hands helpers also refuse to type or click in the apps in `HANDS_OFF`
-  (by bundle id in `hands/main.swift`, by program name in `hands-win/src/logic.rs`).
+  (by bundle id in `hands/main.swift`, by program name in `hands-win/src/logic.rs` and `hands-linux/jarvis_hands.py`).
   Add a test case with every rule change.
 - In-app updates read `latest.json` from the newest published release, signed with the key in the
   `TAURI_SIGNING_PRIVATE_KEY` secret. Keep `plugins.updater.pubkey` in `tauri.conf.json` matching it.

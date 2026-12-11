@@ -125,7 +125,7 @@ assert.notEqual(checkRead(resolveAt('_context/index.md', brain), HOME).level, BL
 // ---------- _raw is read-only (the chat's file tools and commands) ----------
 assert.match(side, /readOnly: rawDirs,/, 'the chat passes _raw as read-only to its tools');
 assert.match(side, /const rawDirs = \(\) => \{ const b = brain\(\); return b\?\.raw \? \[b\.raw\] : \[\]; \};/, 'the raw folder in use, not a guess');
-assert.match(side, /setExtraSkillsDir\(\(\) => brain\(\)\?\.skills \?\? ''\)/, 'skills from <agents>/skills in use');
+assert.match(side, /setExtraSkillsDir\(\(\) => \[brain\(\)\?\.skills \?\? '', /, 'skills from <agents>/skills in use (first, before Claude Code\'s)');
 {
   const noop = () => {};
   const made = createTools({ allowActions: () => true, ui: noop, ask: async () => 'yes', openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test', fileDir: () => brain, readOnly: () => [path.join(brain, '_raw')], skipAllow: () => true });

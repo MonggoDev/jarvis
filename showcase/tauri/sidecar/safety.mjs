@@ -140,6 +140,8 @@ export function checkWrite(p, home, { exists = false, own = null, readOnly = [] 
   if (!all.every(inside)) {
     return { ...verdict(BLOCK, `I only write files inside your home folder, not ${p}.`), path: abs };
   }
+  // The companion's soul (soul.mjs) is the user's own words for who it is: changed only with a yes, even in its own folder.
+  if (/(^|\/)SOUL\.md$/i.test(abs)) return { ...verdict(ASK, exists ? 'Change my soul (SOUL.md)? It decides who I am.' : 'Write a soul (SOUL.md)? It decides who I am.'), path: abs };
   if (exists && own) {
     const o = norm(own, home), ro = realOf(o), within = (a) => [o, ro].some((d) => a === d || a.startsWith(d + '/'));
     if (all.every(within)) return { ...verdict(SAFE), path: abs };

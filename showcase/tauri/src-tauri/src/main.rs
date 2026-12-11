@@ -726,6 +726,39 @@ pub(crate) fn hide_panel(app: &AppHandle, why: &'static str) {
     });
 }
 
+/// The panel lost focus on Linux: checked on the main thread a moment later (a popup maps just after the focus moves)
+/// and again every so often while one of Jarvis' own dropdown lists or menus is open. Hides the panel once none is
+/// open and the panel didn't get focus back.
+#[cfg(target_os = "linux")]
+fn panel_blur_linux(app: AppHandle) {
+    let gen = PANEL_GEN.load(Ordering::SeqCst);
+    let start = Instant::now();
+    loop {
+        thread::sleep(Duration::from_millis(150));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let a = app.clone();
+        if app
+            .run_on_main_thread(move || {
+                let focused = a.get_webview_window(PANEL_LABEL).is_some_and(|w| w.is_focused().unwrap_or(false));
+                let _ = tx.send((focused, linux::own_popup_open()));
+            })
+            .is_err()
+        {
+            return;
+        }
+        let Ok((focused, popup)) = rx.recv_timeout(Duration::from_secs(2)) else { return };
+        // Focus came back, or the panel was opened or closed again meanwhile: nothing to do.
+        if focused || PANEL_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        if !popup || start.elapsed() > Duration::from_secs(600) {
+            break;
+        }
+    }
+    *PANEL_BLURRED.lock().unwrap() = Some(Instant::now());
+    hide_panel(&app, "blur");
+}
+
 /// Opens the panel by the icon (or closes it if it's open). `toggle`: false from the menu's Open Panel, which
 /// only opens. The icon's rect comes with a click; from the menu, it's asked for.
 fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
@@ -778,8 +811,20 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
                     let app2 = app.clone();
                     w.on_window_event(move |e| {
                         if let tauri::WindowEvent::Focused(false) = e {
-                            *PANEL_BLURRED.lock().unwrap() = Some(Instant::now());
-                            hide_panel(&app2, "blur");
+                            // Linux: a <select>'s list (and any menu) opens as a popup window of its own that takes
+                            // focus. That isn't clicking away: wait until no popup of ours is open, then close only
+                            // if focus really went elsewhere.
+                            #[cfg(target_os = "linux")]
+                            {
+                                let app3 = app2.clone();
+                                thread::spawn(move || panel_blur_linux(app3));
+                                return;
+                            }
+                            #[allow(unreachable_code)]
+                            {
+                                *PANEL_BLURRED.lock().unwrap() = Some(Instant::now());
+                                hide_panel(&app2, "blur");
+                            }
                         }
                     });
                     w

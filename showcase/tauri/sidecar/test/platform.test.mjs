@@ -44,6 +44,8 @@ assert.ok(!needsVoiceModel('darwin') && needsVoiceModel('win32') && needsVoiceMo
 assert.ok(hasWakeWord('darwin') && hasWakeWord('win32') && hasWakeWord('linux') && !hasWakeWord('freebsd'));
 // No hands helper on Linux yet: nothing reads or works other apps, no area snap, no circling.
 assert.ok(!hasHands('linux', '') && !canSnap('linux', '') && !canCircle('linux'));
+// Linux has a hands helper (hands-linux): its tools are on when Jarvis passes it, still without area selection.
+assert.ok(hasHands('linux', '/x/jarvis-hands') && !canSnap('linux', '/x/jarvis-hands'));
 
 // Ask About an Area needs the helper's area selection: macOS, and Windows with the helper there.
 assert.ok(canSnap('darwin', '') && canSnap('win32', 'C:\\Jarvis\\jarvis-hands.exe'));

@@ -90,7 +90,7 @@ export const hasWakeWord = (platform) => platform === 'darwin' || needsVoiceMode
 export const hasHands = (platform, hands) => platform === 'darwin' || !!hands;
 
 /** Ask About an Area (the snap shortcut and menu item): the helper's area selection, on macOS and Windows.
- *  Linux has no hands helper yet, so none of the three below. */
+ *  Linux's hands helper reads and works apps but has no area selection, so none of this there. */
 export const canSnap = (platform, hands) => platform === 'darwin' || (platform === 'win32' && !!hands);
 
 /** Circling something while holding the talk keys: the voice helper draws it, on macOS and Windows. */

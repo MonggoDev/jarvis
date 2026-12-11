@@ -40,8 +40,11 @@ const fileOf = (slug) => path.join(SKILLS_DIR, slug, 'SKILL.md');
 // (MAX_SKILLS caps only their own), by folder name; one with the same slug as their own is hidden. Never saved over or
 // removed here.
 // The folder, or a function giving it (the second brain's locations are looked at again when they change).
-let extraOf = () => '';
-export const setExtraSkillsDir = (dir) => { extraOf = typeof dir === 'function' ? dir : () => (dir ? String(dir) : ''); };
+// Several sources (the second brain's, then Claude Code's ~/.claude/skills when that's switched on): a function
+// giving a folder or a list of them; the first source with a slug wins.
+let extraOf = () => [];
+const extraDirs = () => { const d = extraOf(); return (Array.isArray(d) ? d : [d]).filter(Boolean).map(String); };
+export const setExtraSkillsDir = (dir) => { extraOf = typeof dir === 'function' ? dir : () => dir; };
 function ownSkills() {
   let names = [];
   try { names = readdirSync(SKILLS_DIR); } catch { return []; }
@@ -58,11 +61,10 @@ function ownSkills() {
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 function extraSkills(skip) {
-  const extraDir = extraOf() || '';
-  if (!extraDir) return [];
-  let names = [];
-  try { names = readdirSync(extraDir).sort(); } catch { return []; }
   const out = [];
+  for (const extraDir of extraDirs()) {
+  let names = [];
+  try { names = readdirSync(extraDir).sort(); } catch { continue; }
   for (const folder of names) {
     const slug = slugOf(folder);
     if (folder.startsWith('.') || !slug || skip.has(slug)) continue;
@@ -74,6 +76,7 @@ function extraSkills(skip) {
       skip.add(slug);
       out.push({ slug, name: s.name, description: s.description, path: file, updatedAt: st.mtimeMs, readonly: true });
     } catch {}
+  }
   }
   return out;
 }
@@ -88,12 +91,15 @@ const badName = (name) => { const n = String(name ?? '').trim(); return !n || n.
 // The second brain's <skills>/<name>/SKILL.md by its folder name, found even when the index leaves it out: inside the
 // folder, a file, not too big, and nothing checkRead refuses. → { slug, path, readonly } or null.
 function extraByFolder(name) {
-  const dir = extraOf() || '', folder = String(name ?? '').trim();
-  if (!dir || badName(folder)) return null;
-  const root = path.resolve(dir), file = path.resolve(root, folder, 'SKILL.md');
-  if (!file.startsWith(root + path.sep) || checkRead(file, os.homedir()).level === BLOCK) return null;
-  try { const st = statSync(file); if (!st.isFile() || st.size > MAX_SKILL_MD) return null; } catch { return null; }
-  return { slug: folder, path: file, readonly: true };
+  const folder = String(name ?? '').trim();
+  if (badName(folder)) return null;
+  for (const dir of extraDirs()) {
+    const root = path.resolve(dir), file = path.resolve(root, folder, 'SKILL.md');
+    if (!file.startsWith(root + path.sep) || checkRead(file, os.homedir()).level === BLOCK) continue;
+    try { const st = statSync(file); if (!st.isFile() || st.size > MAX_SKILL_MD) continue; } catch { continue; }
+    return { slug: folder, path: file, readonly: true };
+  }
+  return null;
 }
 // Where a skill is: their own of that slug, else the second brain's folder of that name, else the index's.
 function locate(name) {
