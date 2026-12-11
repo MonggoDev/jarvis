@@ -80,3 +80,17 @@ console.log('askbar tests: passed');
   open(); assert.equal(bar.value, '', 'nothing but spaces is not kept');
   console.log('askbar click-away tests: passed');
 }
+
+// Reaching for it: it holds still while the cursor comes closer (it used to slide away from a cursor heading for it),
+// and follows once the cursor goes further away than it started.
+{
+  const J = window.Jarvis;
+  const at = [118, 108], size = [320, 38];
+  assert.equal(J.askBarGap([118 + 10, 108 + 10], at, size), 0, 'on it');
+  assert.equal(Math.round(J.askBarGap([100, 100], at, size)), Math.round(Math.hypot(18, 8)), 'beside it');
+  const start = J.askBarGap([100, 100], at, size);
+  assert.ok(J.askBarHolds(start, J.askBarGap([110, 104], at, size)), 'moving toward it: holds');
+  assert.ok(J.askBarHolds(start, J.askBarGap([98, 101], at, size)), 'a small wobble: holds');
+  assert.ok(!J.askBarHolds(start, J.askBarGap([40, 300], at, size)), 'moving away: follows');
+  console.log('askbar reach tests: passed');
+}

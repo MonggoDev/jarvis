@@ -17,6 +17,11 @@
     if (y + h > bounds.b) y = cy - BELOW - h;
     return [Math.round(Math.max(bounds.l, Math.min(x, bounds.r - w))), Math.round(Math.max(bounds.t, Math.min(y, bounds.b - h)))];
   };
+  // How far a cursor [x, y] is from the bar at top-left `at` with size [w, h] (0 when it's on it).
+  R.askBarGap = ([x, y], at, [w, h]) => Math.hypot(Math.max(at[0] - x, 0, x - (at[0] + w)), Math.max(at[1] - y, 0, y - (at[1] + h)));
+  // Whether it stays put as the cursor goes from `before` to `now` away from it: it does while the cursor comes closer
+  // (or wobbles a few pixels), so it can be reached; further away than it started, it follows.
+  R.askBarHolds = (before, now) => now <= before + 6;
   if (typeof document === 'undefined') return;
 
   const LINE = 18, LINES = 5;
@@ -57,9 +62,11 @@
   const bounds = () => { const S = R.safe ?? { top: 0, right: 0, bottom: 0, left: 0 }; return { l: S.left + 8, t: S.top + 8, r: innerWidth - S.right - 8, b: innerHeight - S.bottom - 8 }; };
   const put = (p) => { at = p; el.style.transform = `translate(${p[0]}px, ${p[1]}px)`; };
   const over = (x, y) => x >= at[0] && x <= at[0] + size[0] && y >= at[1] && y <= at[1] + size[1];
-  // It holds still while the cursor is on it (so it can be clicked); else it's beside the cursor.
+  // It holds still while the cursor is on it, or heading for it (so it can be clicked: it used to slide away from a
+  // cursor reaching for it); a cursor moving away takes it along, beside the cursor.
+  let gap = 0; // how far the cursor was from it last time it moved
   const held = () => !cursor || over(cursor[0], cursor[1]);
-  const follow = () => { if (!held()) put(R.askBarPlace(cursor, size, bounds())); };
+  const follow = () => { if (!held()) { put(R.askBarPlace(cursor, size, bounds())); gap = R.askBarGap(cursor, at, size); } };
   // One line, growing to five as you type (then it scrolls).
   const fit = () => {
     ta.style.height = `${LINE}px`;
@@ -118,7 +125,13 @@
       return api;
     },
     // The cursor moved (every sample the host gets).
-    ptr(x, y) { cursor = [x, y]; if (on) follow(); },
+    ptr(x, y) {
+      cursor = [x, y];
+      if (!on) return;
+      const d = R.askBarGap(cursor, at, size);
+      if (R.askBarHolds(gap, d)) { gap = Math.min(gap, d); return; }
+      follow();
+    },
     focus() { if (!on) return; ta.focus({ preventScroll: true }); if (pick) { pick = false; ta.select(); } },
     close() {
       if (!el || !on) return;
