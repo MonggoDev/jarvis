@@ -25,3 +25,21 @@ if (!py) {
   assert.deepEqual(JSON.parse(u.stdout.trim().split('\n').pop()), { ok: false, unsupported: true, error: 'Not available on Linux.' });
   console.log('Linux hands helper: self-test passed');
 }
+
+// Started from the AppImage, the sidecar's environment points PYTHONHOME and PYTHONPATH at the bundle, where the
+// system's python3 finds no standard library and dies printing nothing (every click failed with "reading 'app'").
+// tools.mjs cleanEnv drops them and the bundle's paths before the helper starts.
+{
+  const { cleanEnv } = await import('../tools.mjs');
+  const dir = '/tmp/.mount_JarvisX';
+  const env = cleanEnv({ APPDIR: dir, APPIMAGE: '/home/u/Jarvis.AppImage', HOME: '/home/u', PYTHONHOME: `${dir}/usr/`, PYTHONPATH: `${dir}/usr/share/pyshared/:`,
+    LD_LIBRARY_PATH: `${dir}/usr/lib/:${dir}/lib/:`, GI_TYPELIB_PATH: `${dir}//usr/lib/girepository-1.0`, PATH: `${dir}/usr/bin/:/usr/local/bin:/usr/bin` });
+  assert.deepEqual(env, { APPDIR: dir, APPIMAGE: '/home/u/Jarvis.AppImage', HOME: '/home/u', PATH: '/usr/local/bin:/usr/bin' });
+  const plain = { HOME: '/home/u', PYTHONPATH: '/opt/mine' };
+  assert.equal(cleanEnv(plain), plain, 'outside an AppImage the environment is left alone');
+  if (py) {
+    const r = spawnSync(py, [helper, 'trusted'], { encoding: 'utf8', env: cleanEnv({ ...process.env, APPDIR: dir, PYTHONHOME: `${dir}/usr/`, PYTHONPATH: `${dir}/usr/share/pyshared/` }) });
+    assert.equal(JSON.parse(r.stdout.trim().split('\n').pop()).unsupported, true, `helper runs with the AppImage's environment cleaned:\n${r.stderr}`);
+  }
+  console.log('Linux hands helper: AppImage environment cleaned');
+}

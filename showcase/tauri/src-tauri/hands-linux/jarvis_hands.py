@@ -43,7 +43,8 @@ import warnings
 warnings.filterwarnings("ignore")  # PyGObject's deprecation notes would mix into the progress lines
 
 # Run from the AppImage, the environment points at the app's own bundled libraries, which the system's python3, its
-# GObject bindings, tesseract and spectacle must not load: start again without them.
+# GObject bindings, tesseract and spectacle must not load: start again without them. PYTHONHOME is the caller's job
+# (the sidecar's cleanEnv in tools.mjs): with it pointing into the bundle, python3 dies before this line runs.
 if os.environ.get("APPDIR") and not os.environ.get("JARVIS_HANDS_CLEAN"):
     _appdir = os.environ["APPDIR"]
     _env = {"JARVIS_HANDS_CLEAN": "1"}

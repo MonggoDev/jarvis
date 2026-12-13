@@ -140,7 +140,41 @@ const actionsOff = `File edits and commands are switched off. Tell the user to t
 // macOS, hands-win on Windows, hands-linux/jarvis_hands.py on Linux; same commands and JSON). A .mjs one (a test's
 // fake) runs on this Node.
 const HANDS = process.env.JARVIS_HANDS || '';
-const runHands = (args, opts) => (HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], opts) : run(HANDS, args, opts));
+/** The environment without the AppImage's own: its PYTHONHOME and PYTHONPATH point the system's python3 (which runs
+ *  the Linux helper) at a bundle with no standard library, so it died before reading a line of the script, printed
+ *  nothing, and every click failed with "reading 'app'". Paths into the bundle go too (LD_LIBRARY_PATH, GI_TYPELIB_PATH). */
+/** The name a site's browser tab shows, from a bare site address ("https://www.youtube.com/" → "youtube"), or null
+ *  for anything more specific (a page, a search, a video), which should load rather than switch to an open tab. */
+export function siteName(url) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || (u.pathname !== '/' && u.pathname !== '') || u.search || u.hash) return null;
+  const parts = u.hostname.toLowerCase().replace(/^(www|m)\./, '').split('.');
+  const name = parts.length > 2 && parts.at(-2).length <= 3 ? parts.at(-3) : parts.at(-2); // bbc.co.uk → bbc
+  return name && name.length >= 3 ? name : null;
+}
+/** Of the words read off a browser window, the tab whose title has the site's name: only in the tab strip at the
+ *  top of the window, never on the page (a YouTube link on Facebook) or the bookmarks bar under the address bar. */
+export function tabMatch(matches, win, name) {
+  if (!Array.isArray(win) || win.length !== 4) return null;
+  const top = win[1] + 56;
+  return (matches ?? []).find((m) => Array.isArray(m.bounds) && m.bounds[1] + m.bounds[3] / 2 <= top && m.bounds[1] >= win[1] - 4
+    && String(m.text).toLowerCase().includes(name)) ?? null;
+}
+export function cleanEnv(env = process.env) {
+  const dir = env.APPDIR;
+  if (!dir) return env;
+  const out = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (k === 'PYTHONHOME' || k === 'PYTHONPATH' || k === 'LD_PRELOAD') continue;
+    if (['APPDIR', 'APPIMAGE', 'OWD', 'ARGV0'].includes(k) || !String(v).includes(dir)) { out[k] = v; continue; }
+    const kept = String(v).split(':').filter((p) => p && !p.includes(dir)).join(':');
+    if (kept) out[k] = kept;
+  }
+  return out;
+}
+const runHands = (args, opts) => (HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], opts)
+  : run(HANDS, args, process.platform === 'linux' ? { env: cleanEnv(), ...opts } : opts));
 const STALE_ID = 'The page changed since read_window, so that id is out of date. Call read_window again and use the new ids.';
 // An app named in read_window or act_in_app that isn't open: open it (with the open tool's safety check) and wait
 // up to 6 s for its window. True when it's there. Only plain app names, never paths or links.
@@ -315,7 +349,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     let r;
     try { r = await runHands(args, { timeout: 120_000, onLine }); } finally { if (acting) ui({ kind: 'hands', on: false }); }
     let res;
-    try { res = JSON.parse(r.stdout.trim().split('\n').pop() || '{}'); } catch { throw new Error(`hands helper failed: ${r.stderr.trim().slice(0, 200) || 'no output'}`); }
+    try { res = JSON.parse(r.stdout.trim().split('\n').pop() || 'null'); } catch { res = null; }
+    // No JSON answer (it crashed or was killed): say so, instead of failing later on a missing field.
+    if (!res || typeof res !== 'object') throw new Error(`hands helper failed: ${r.stderr.trim().split('\n').filter((l) => l[0] !== '@').slice(-3).join(' ').slice(0, 200) || 'no output'}`);
     if (res.ok === false && !res.cancelled) {
       if (process.platform === 'darwin' && /Accessibility/i.test(res.error ?? '')) {
         // Open the exact Settings pane (once a minute at most) so the fix is one click away.
@@ -326,6 +362,26 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       throw Object.assign(new Error(res.error || 'That did not work.'), Array.isArray(res.done) ? { done: res.done } : {});
     }
     return res;
+  }
+  // "Switch to YouTube" with YouTube already open in a tab: go to that tab, not a second copy of the site in a new tab
+  // or window (xdg-open always loads it again). Linux only for now. The window whose current tab is the site just
+  // comes forward; otherwise the browser comes forward and the site's tab is found by reading the tab strip. Returns
+  // what it did, or null to open the site as usual.
+  async function switchToTab(url) {
+    const name = process.platform === 'linux' && HANDS ? siteName(url) : null;
+    if (!name) return null;
+    const raise = (window) => hands('act', JSON.stringify({ window, steps: [{ do: 'wait', seconds: 0.4 }] }));
+    const wins = (await hands('windows').catch(() => null))?.windows ?? [];
+    const shown = wins.find((w) => String(w.title ?? '').toLowerCase().includes(name) && /chrom|firefox|brave|edge|vivaldi|opera|browser|zen|librewolf|floorp/i.test(w.app ?? ''));
+    if (shown) { await raise(shown.id); return `Switched to the ${shown.title} tab, already open in ${shown.app}.`; }
+    const b = (await hands('locate', 'app:browser').catch(() => null))?.window;
+    if (!b?.bounds) return null;
+    await raise(b.id);
+    const tab = tabMatch((await hands('ocr-find', `window:${b.id}`, name, 'all').catch(() => null))?.matches, b.bounds, name);
+    if (!tab) return null;
+    const [x, y, w, h] = tab.bounds;
+    await hands('act', JSON.stringify({ window: b.id, steps: [{ do: 'click_at', x: x + w / 2, y: y + h / 2, global: true, real: true }] }));
+    return `Switched to the tab "${tab.text}" already open in ${b.app}.`;
   }
   async function readWindow(target = 'front') {
     const t = String(target || 'front');
@@ -1037,7 +1093,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
     }),
     createWebFetchTool(undefined, { guardUrl: guardFetch }),
     {
-      name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").',
+      name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari"). To switch to a site already open in a browser tab ("switch to YouTube"), open its bare address (e.g. "youtube.com"): that goes to the open tab instead of loading the site again.',
       parameters: z.object({ target: z.string(), app: z.string().optional() }),
       execute: async ({ target, app }) => {
         let t = String(target).trim();
@@ -1050,6 +1106,10 @@ A drawing stays until the user clears it or the window changes; your next drawin
         lastRead = null; // an app or page comes to the front: act_in_app's "front" isn't the window read before any more
         // mailto: has no //, but it's a link too (it used to be taken for an app name and fail).
         const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^mailto:/i.test(t), isPath = /^[~/.]/.test(t) || /^[a-z]:\\/i.test(t);
+        if (isUrl && !app) {
+          const switched = await switchToTab(t).catch(() => null);
+          if (switched) { if (lastShot) lastShot.used = true; return switched; }
+        }
         let r;
         const inApp = app && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', String(app)] : [];
         if (process.platform === 'darwin') r = await run('open', isUrl || isPath ? [...inApp, isPath ? expand(t) : t] : ['-a', t]);
