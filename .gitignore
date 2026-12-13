@@ -30,3 +30,6 @@ dist/
 target/
 showcase/tauri/sidecar/coverage/
 __pycache__/
+
+# Knowledge graph output (graphify)
+graphify-out/
