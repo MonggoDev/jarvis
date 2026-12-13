@@ -16,7 +16,7 @@ export function platformLine(platform, { macVersion = '', arch = '', release = '
     const wayland = session !== 'x11';
     // XDG_CURRENT_DESKTOP reads "ubuntu:GNOME": the last part is the desktop itself.
     const de = String(desktop).split(':').filter(Boolean).pop() ?? '';
-    return `Platform: Linux${distro ? ` (${distro})` : ''} on ${arch === 'arm64' ? 'Arm' : 'x64'}, ${de ? `the ${de} desktop` : 'a desktop'} on ${wayland ? 'Wayland' : 'X11'}. Use PC keys: Ctrl, not Cmd; the end and start of a document are Ctrl+End and Ctrl+Home, of a line End and Home. run_command runs in bash with the GNU tools (grep -P, sed -i with no '', date -d all work), not the macOS ones. Software comes from the distro's own package manager (apt, dnf, pacman, zypper) or Flatpak or Snap: check which is there before naming one, and installing needs the user's password, so give them the command instead of running sudo. Paths look like /home/name, and ~ is the user's folder.${wayland ? " Wayland keeps apps from seeing the pointer, clicks and keys in other apps: you can't tell where the user's cursor is or what they clicked, so a draw beat never waits for a click or hover (beats play one after another), and nothing follows their cursor." : ''}`;
+    return `Platform: Linux${distro ? ` (${distro})` : ''} on ${arch === 'arm64' ? 'Arm' : 'x64'}, ${de ? `the ${de} desktop` : 'a desktop'} on ${wayland ? 'Wayland' : 'X11'}. Use PC keys: Ctrl, not Cmd; the end and start of a document are Ctrl+End and Ctrl+Home, of a line End and Home. run_command runs in bash with the GNU tools (grep -P, sed -i with no '', date -d all work), not the macOS ones. Software comes from the distro's own package manager (apt, dnf, pacman, zypper) or Flatpak or Snap: check which is there before naming one, and installing needs the user's password, so give them the command instead of running sudo. Paths look like /home/name, and ~ is the user's folder.${!wayland ? '' : kdeDesktop(desktop) ? " Wayland keeps apps from seeing clicks and keys in other apps: you can't tell what the user clicked, so a draw beat never waits for a click or hover (beats play one after another). KDE still shows the app where their cursor is, so you follow it there." : " Wayland keeps apps from seeing the pointer, clicks and keys in other apps: you can't tell where the user's cursor is or what they clicked, so a draw beat never waits for a click or hover (beats play one after another), and nothing follows their cursor."}`;
   }
   return `Platform: ${platform}.`;
 }
@@ -27,9 +27,17 @@ export function linuxSession(env = process.env) {
   return String(env.XDG_SESSION_TYPE ?? '').toLowerCase() === 'wayland' || env.WAYLAND_DISPLAY ? 'wayland' : 'x11';
 }
 
-/** Whether the app can see the pointer and clicks over other apps: draw beats that wait for a click or hover,
- *  the Cursor size and following the cursor all need it. Everywhere but a Wayland session. */
+/** Whether the app can see the pointer and clicks over other apps: draw beats that wait for a click or hover
+ *  need it. Everywhere but a Wayland session. */
 export const seesPointer = (platform, session) => platform !== 'linux' || session === 'x11';
+
+/** KDE Plasma, from XDG_CURRENT_DESKTOP ("KDE", or a list such as "foo:KDE"). */
+export const kdeDesktop = (desktop) => String(desktop ?? '').split(':').some((d) => d.trim().toUpperCase() === 'KDE');
+
+/** Whether the sidekick can follow the cursor over other apps (and so offer the Cursor size). Wherever the pointer
+ *  is seen, and on KDE Wayland too: there KWin reports the cursor to the app (src-tauri/src/linux.rs), though
+ *  clicks in other apps stay hidden. */
+export const followsPointer = (platform, session, desktop) => seesPointer(platform, session) || (platform === 'linux' && kdeDesktop(desktop));
 
 /** Whether the app can hold global shortcuts and watch the talk keys itself. On Wayland no app can: there the
  *  user binds keys to `jarvis --summon`, `--talk` and the rest in the desktop's keyboard settings. */

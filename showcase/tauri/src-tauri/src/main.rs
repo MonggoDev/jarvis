@@ -1502,6 +1502,8 @@ fn pump_cursor(app: AppHandle) {
     let mut last_raw = (f64::NAN, f64::NAN);
     let mut was_down = false;
     let mut tap = tap::Tap::new();
+    #[cfg(target_os = "linux")]
+    let mut desk_px = (0.0, 0.0);
     thread::spawn(move || loop {
         // A steady 8 ms beat (sleep alone drifts and bunches samples up).
         next += Duration::from_millis(8);
@@ -1553,7 +1555,21 @@ fn pump_cursor(app: AppHandle) {
         // Each monitor query is a round trip to the main thread, so the main screen's scale is looked up rarely.
         if n % 240 == 1 {
             primary_scale = app.primary_monitor().ok().flatten().map_or(1.0, |m| m.scale_factor());
+            #[cfg(target_os = "linux")]
+            if linux::session() == linux::Session::Wayland {
+                desk_px = linux::desktop_px(&app);
+            }
         }
+        // KDE Wayland: XWayland only sees the cursor over Jarvis's own windows, so KWin reports it instead.
+        #[cfg(target_os = "linux")]
+        let raw = match linux::kwin_cursor(desk_px) {
+            Some((x, y)) => tauri::PhysicalPosition::new(x, y),
+            None => match app.cursor_position() {
+                Ok(raw) => raw,
+                Err(_) => continue,
+            },
+        };
+        #[cfg(not(target_os = "linux"))]
         let Ok(raw) = app.cursor_position() else { continue };
         // Cursor still: nothing new to send, so skip the per-window lookups (each is a main-thread round trip).
         if (raw.x, raw.y) == last_raw && n % 240 != 1 {
@@ -2049,6 +2065,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             refresh_screen_notches();
             build_overlays(app.handle())?;
+            #[cfg(target_os = "linux")]
+            linux::watch_kwin_pointer();
             pump_cursor(app.handle().clone());
             watch_screens(app.handle().clone());
             #[cfg(target_os = "macos")]
@@ -2063,6 +2081,10 @@ fn main() {
         .run(|_, e| {
             if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
                 sidecar::QUITTING.store(true, Ordering::SeqCst);
+                #[cfg(target_os = "linux")]
+                if matches!(e, tauri::RunEvent::Exit) {
+                    linux::stop_kwin_pointer();
+                }
             }
         });
 }

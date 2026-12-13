@@ -258,6 +258,142 @@ pub(crate) fn keys_state(keys: bool) -> (u8, bool) {
     (mods_from_x11(mask), other)
 }
 
+// ---------- the pointer on KDE Wayland ----------
+//
+// Wayland hides the pointer from apps while it's over other apps, but KWin itself sees it everywhere. On a KDE
+// Wayland session a small KWin script sends every move (workspace.cursorPos) to this app over D-Bus, so the
+// sidekick follows the cursor there as it does on macOS, Windows and X11. Other Wayland desktops have no such
+// script: there the cursor is still only seen over Jarvis's own windows.
+
+/// Where KWin last saw the pointer, in KWin's own pixels, with the desktop's size in them: [x, y, width, height].
+static KWIN_PTR: std::sync::Mutex<Option<[f64; 4]>> = std::sync::Mutex::new(None);
+
+const KWIN_BUS_NAME: &str = "org.jarvis.Cursor";
+const KWIN_PLUGIN: &str = "jarvis-cursor";
+
+/// Sends "x,y,width,height" on each move. It stops by itself once the app stops answering (Jarvis quit without
+/// unloading it, or crashed), so a leftover script doesn't keep calling a name that's gone.
+const KWIN_SCRIPT: &str = r#"
+var unanswered = 0;
+function send() {
+    if (unanswered > 200) { workspace.cursorPosChanged.disconnect(send); return; }
+    var p = workspace.cursorPos, d = workspace.virtualScreenSize;
+    unanswered++;
+    callDBus("@NAME@", "/cursor", "@NAME@", "Pos", p.x + "," + p.y + "," + d.width + "," + d.height, function () { unanswered = 0; });
+}
+workspace.cursorPosChanged.connect(send);
+send();
+"#;
+
+/// What the KWin script sends, or None if it isn't four finite numbers with a real desktop size.
+fn parse_kwin_ptr(s: &str) -> Option<[f64; 4]> {
+    let v: Vec<f64> = s.split(',').map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
+    (v.len() == 4 && v.iter().all(|n| n.is_finite()) && v[2] > 0.0 && v[3] > 0.0).then(|| [v[0], v[1], v[2], v[3]])
+}
+
+/// KWin's pixels to X11's (the units of the shell's cursor samples and window positions, through XWayland).
+/// XWayland's desktop is KWin's scaled by one factor (1, unless Plasma lets X11 apps scale themselves), and the
+/// two desktop sizes give it.
+fn kwin_to_x11(p: [f64; 4], desk: (f64, f64)) -> (f64, f64) {
+    (p[0] * desk.0 / p[2], p[1] * desk.1 / p[3])
+}
+
+/// The pointer as KWin last reported it, in X11 pixels, given the desktop's size in them. None anywhere but a
+/// KDE Wayland session, or before the first report.
+pub(crate) fn kwin_cursor(desk: (f64, f64)) -> Option<(f64, f64)> {
+    if desk.0 <= 0.0 || desk.1 <= 0.0 {
+        return None;
+    }
+    let p = (*KWIN_PTR.lock().unwrap_or_else(|e| e.into_inner()))?;
+    Some(kwin_to_x11(p, desk))
+}
+
+/// The desktop's size in X11 pixels (every screen's physical rectangle, joined). Each monitor query is a round
+/// trip to the main thread, so callers keep the answer for a while.
+pub(crate) fn desktop_px(app: &AppHandle) -> (f64, f64) {
+    let screens: Vec<[f64; 4]> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| [m.position().x as f64, m.position().y as f64, m.size().width as f64, m.size().height as f64])
+        .collect();
+    let b = union_bounds(&screens);
+    (b[0] + b[2], b[1] + b[3])
+}
+
+struct CursorFeed;
+
+#[zbus::interface(name = "org.jarvis.Cursor")]
+impl CursorFeed {
+    fn pos(&self, at: &str) {
+        if let Some(p) = parse_kwin_ptr(at) {
+            *KWIN_PTR.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+        }
+    }
+}
+
+fn kwin_script_file() -> PathBuf {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    dir.join(format!("{KWIN_PLUGIN}.js"))
+}
+
+/// KDE Wayland only: serve the D-Bus object the KWin script reports to, then load and start the script. Runs for
+/// the app's whole life on a thread of its own (the connection must stay open to receive the reports).
+pub(crate) fn watch_kwin_pointer() {
+    if session() != Session::Wayland {
+        return;
+    }
+    std::thread::spawn(|| {
+        if let Err(e) = zbus::block_on(kwin_pointer()) {
+            eprintln!("the cursor can't be followed over other apps here: {e}");
+        }
+    });
+}
+
+async fn kwin_pointer() -> Result<(), String> {
+    use zbus::Proxy;
+    let err = |e: zbus::Error| e.to_string();
+    let conn = zbus::Connection::session().await.map_err(err)?;
+    let dbus = Proxy::new(&conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus").await.map_err(err)?;
+    let kwin: bool = dbus.call("NameHasOwner", &("org.kde.KWin",)).await.map_err(err)?;
+    if !kwin {
+        return Ok(()); // not KDE: nothing can report the pointer
+    }
+    conn.object_server().at("/cursor", CursorFeed).await.map_err(err)?;
+    conn.request_name(KWIN_BUS_NAME).await.map_err(err)?;
+    let file = kwin_script_file();
+    std::fs::write(&file, KWIN_SCRIPT.replace("@NAME@", KWIN_BUS_NAME)).map_err(|e| e.to_string())?;
+    let scripting = Proxy::new(&conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting").await.map_err(err)?;
+    // One left from an earlier run (a crash) goes first, so there's never two.
+    let _: Result<bool, _> = scripting.call("unloadScript", &(KWIN_PLUGIN,)).await;
+    let id: i32 = scripting.call("loadScript", &(file.to_string_lossy().as_ref(), KWIN_PLUGIN)).await.map_err(err)?;
+    if id < 0 {
+        return Err("KWin wouldn't load the script".into());
+    }
+    let script = Proxy::new(&conn, "org.kde.KWin", format!("/Scripting/Script{id}"), "org.kde.kwin.Script").await.map_err(err)?;
+    if script.call_noreply("run", &()).await.is_err() {
+        // Older KWin: start every loaded script.
+        scripting.call_noreply("start", &()).await.map_err(err)?;
+    }
+    // Keep the connection (and with it the D-Bus object) for as long as the app runs.
+    std::future::pending::<()>().await;
+    Ok(())
+}
+
+/// On quit: take the KWin script away again (it would stop by itself, but only after a few hundred moves).
+pub(crate) fn stop_kwin_pointer() {
+    if session() != Session::Wayland || KWIN_PTR.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+        return;
+    }
+    let _ = zbus::block_on(async {
+        let conn = zbus::Connection::session().await?;
+        let scripting = zbus::Proxy::new(&conn, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting").await?;
+        let _: bool = scripting.call("unloadScript", &(KWIN_PLUGIN,)).await?;
+        Ok::<_, zbus::Error>(())
+    });
+    let _ = std::fs::remove_file(kwin_script_file());
+}
+
 // ---------- screenshots ----------
 
 /// Claude's own cap on a picture's long side: a bigger one is shrunk again on its way and its coordinates drift.
@@ -758,5 +894,29 @@ mod tests {
         assert_eq!(session_from(None, Some("wayland-1")), Session::Wayland);
         assert_eq!(session_from(Some("Wayland"), None), Session::Wayland);
         assert_eq!(session_from(Some("tty"), Some("wayland-0")), Session::Wayland, "a compositor started from a console");
+    }
+
+    #[test]
+    fn kwin_reports_four_numbers_or_nothing() {
+        assert_eq!(parse_kwin_ptr("1457,330,1920,1080"), Some([1457.0, 330.0, 1920.0, 1080.0]));
+        assert_eq!(parse_kwin_ptr(" -20, 5.5 ,3840,1080"), Some([-20.0, 5.5, 3840.0, 1080.0]), "screens left of the main one");
+        assert_eq!(parse_kwin_ptr("1,2,3"), None);
+        assert_eq!(parse_kwin_ptr("1,2,0,1080"), None, "no desktop size");
+        assert_eq!(parse_kwin_ptr("1,x,1920,1080"), None);
+        assert_eq!(parse_kwin_ptr("NaN,2,1920,1080"), None);
+    }
+
+    #[test]
+    fn kwin_pixels_become_x11_pixels() {
+        assert_eq!(kwin_to_x11([960.0, 540.0, 1920.0, 1080.0], (1920.0, 1080.0)), (960.0, 540.0), "scale 1: the same");
+        assert_eq!(kwin_to_x11([960.0, 540.0, 1920.0, 1080.0], (3840.0, 2160.0)), (1920.0, 1080.0), "X11 apps scale themselves at 200%");
+    }
+
+    #[test]
+    fn the_kwin_script_reports_to_this_app() {
+        let js = KWIN_SCRIPT.replace("@NAME@", KWIN_BUS_NAME);
+        assert!(!js.contains("@NAME@"));
+        assert!(js.contains("\"org.jarvis.Cursor\", \"/cursor\", \"org.jarvis.Cursor\", \"Pos\""), "the name, path, interface and method served");
+        assert!(js.contains("cursorPosChanged.disconnect"), "it stops by itself once nobody answers");
     }
 }

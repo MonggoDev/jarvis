@@ -1,7 +1,7 @@
 // What the model is told about each system, and which features each one gets. Run: npm test
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { canCircle, canSnap, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, highlightChord, samePair, seesPointer, writeChord, writeChords } from '../platform.mjs';
+import { canCircle, canSnap, followsPointer, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, highlightChord, kdeDesktop, samePair, seesPointer, writeChord, writeChords } from '../platform.mjs';
 
 const win = platformLine('win32', { arch: 'x64', release: '10.0.22631' });
 assert.match(win, /^Platform: Windows 11 on x64\./);
@@ -25,6 +25,13 @@ const wl = platformLine('linux', { arch: 'arm64', session: 'wayland', desktop: '
 assert.match(wl, /^Platform: Linux \(Ubuntu 26\.04 LTS\) on Arm, the GNOME desktop on Wayland\./, 'the desktop is the last part of XDG_CURRENT_DESKTOP');
 assert.match(wl, /never waits for a click or hover/, 'Wayland: no waiting on what it cannot see');
 assert.match(platformLine('linux', {}), /^Platform: Linux on x64, a desktop on Wayland\./, 'not told the session: the careful answer');
+assert.match(wl, /nothing follows their cursor/, 'GNOME Wayland: the cursor is not followed');
+// KDE Wayland: KWin tells the app where the cursor is, so it follows it; clicks in other apps stay hidden.
+const kde = platformLine('linux', { session: 'wayland', desktop: 'KDE', distro: 'CachyOS' });
+assert.match(kde, /the KDE desktop on Wayland\./);
+assert.match(kde, /never waits for a click or hover/, 'KDE Wayland: still no waiting on clicks');
+assert.match(kde, /you follow it there/);
+assert.ok(!/nothing follows their cursor|where the user's cursor is/.test(kde), 'KDE Wayland: no claim that the cursor is hidden');
 
 // The session: what the app says, else the same signs it reads.
 assert.equal(linuxSession({ JARVIS_SESSION: 'x11', WAYLAND_DISPLAY: 'wayland-0' }), 'x11', 'the app knows best');
@@ -36,6 +43,10 @@ assert.equal(linuxSession({ JARVIS_SESSION: 'nonsense' }), 'x11');
 
 // The pointer over other apps and global shortcuts: everywhere but Wayland.
 assert.ok(seesPointer('darwin') && seesPointer('win32') && seesPointer('linux', 'x11') && !seesPointer('linux', 'wayland') && !seesPointer('linux', ''));
+// Following the cursor: wherever the pointer is seen, and on KDE Wayland (KWin reports it).
+assert.ok(kdeDesktop('KDE') && kdeDesktop('foo:kde') && !kdeDesktop('ubuntu:GNOME') && !kdeDesktop('') && !kdeDesktop(undefined));
+assert.ok(followsPointer('darwin') && followsPointer('win32') && followsPointer('linux', 'x11', 'XFCE'));
+assert.ok(followsPointer('linux', 'wayland', 'KDE') && !followsPointer('linux', 'wayland', 'ubuntu:GNOME') && !followsPointer('linux', 'wayland', ''));
 assert.ok(hasHotkeys('darwin') && hasHotkeys('win32') && hasHotkeys('linux', 'x11') && !hasHotkeys('linux', 'wayland'));
 // Voice: Linux has it, with the same downloaded model as Windows.
 assert.ok(hasVoice('darwin') && hasVoice('win32') && hasVoice('linux') && !hasVoice('freebsd'));
